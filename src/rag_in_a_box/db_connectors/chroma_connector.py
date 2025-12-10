@@ -1,15 +1,34 @@
 import chromadb
-from typing import List, Dict
-from pathlib import Path
 from chromadb.utils import embedding_functions
+from chromadb.utils.embedding_functions import OllamaEmbeddingFunction
 import uuid
+from typing import List, Dict
+
+# IMPORT CONFIG
+import config
 
 class ChromaConnector:
-    def __init__(self, persist_path: str):
+    def __init__(self, persist_path: str = config.DEFAULT_PERSIST_PATH):
         self.client = chromadb.PersistentClient(path=persist_path)
-        self.embedding_function = embedding_functions.SentenceTransformerEmbeddingFunction(model_name="all-MiniLM-L6-v2")
+        
+        # LOGIC TO SWITCH MODELS BASED ON CONFIG
+        if config.USE_OLLAMA_EMBEDDINGS:
+            print(f"Initializing Ollama Embeddings: {config.OLLAMA_EMBED_MODEL}")
+            self.embedding_function = OllamaEmbeddingFunction(
+                url=config.OLLAMA_BASE_URL,
+                model_name=config.OLLAMA_EMBED_MODEL
+            )
+        else:
+            print(f"Initializing Local Embeddings: {config.LOCAL_EMBED_MODEL}")
+            self.embedding_function = embedding_functions.SentenceTransformerEmbeddingFunction(
+                model_name=config.LOCAL_EMBED_MODEL
+            )
 
-    def add_documents(self, collection_name: str, documents: List[Dict[str, str]]) -> None:
+    def add_documents(self, collection_name: str, documents: List[Dict], batch_size: int = 100) -> None:
+        """
+        Adds chunked documents to Chroma in batches to avoid timeout.
+        Expects 'documents' to contain: doc_name, part_id, content, mtime
+        """
         try:
             collection = self.client.get_or_create_collection(
                 name=collection_name,
@@ -20,32 +39,50 @@ class ChromaConnector:
             contents = []
             metadatas = []
 
-            print(f"Adding {len(documents)} documents to Chroma collection '{collection_name}'...")
-
             for doc in documents:
                 ids.append(str(uuid.uuid4()))
                 contents.append(doc['content'])
-                metadatas.append({"source": doc['doc_name']})
+                
+                # STORE CLEAN METADATA
+                # This allows us to delete by "source" later without worrying about part numbers
+                metadatas.append({
+                    "source": str(doc['doc_name']),   # Clean filename (e.g. "manual.pdf")
+                    "part": doc.get('part_id', 0),    # Part number
+                    "last_modified": doc.get('mtime', 0) # Timestamp for versioning
+                })
 
-            collection.add(
-                ids=ids,
-                documents=contents,
-                metadatas=metadatas
-            )
+            # Process in batches to avoid timeout with large document sets
+            total_batches = (len(ids) + batch_size - 1) // batch_size
+            for i in range(0, len(ids), batch_size):
+                batch_num = (i // batch_size) + 1
+                end_idx = min(i + batch_size, len(ids))
+                print(f"Processing batch {batch_num}/{total_batches} ({end_idx}/{len(ids)} chunks)...")
+                
+                collection.add(
+                    ids=ids[i:end_idx],
+                    documents=contents[i:end_idx],
+                    metadatas=metadatas[i:end_idx]
+                )
         except Exception as e:
             raise RuntimeError(f"Failed to load documents: {str(e)}")
 
-    def search(self, collection_name: str, query: str, n_results: int = 5) -> List[Dict]:
+    def search(self, collection_name: str, query: str, n_results: int = config.N_RESULTS, where: Dict = None) -> List[Dict]:
+        """
+        Searches the collection. Supports optional 'where' filtering for metadata.
+        """
         try:
-            collection = self.client.get_collection(collection_name)
+            collection = self.client.get_or_create_collection(
+                name=collection_name, 
+                embedding_function=self.embedding_function
+            )
             results = collection.query(
                 query_texts=[query],
-                n_results=n_results
+                n_results=n_results,
+                where=where # Pass the metadata filter (if any)
             )
             return results
         except Exception as e:
             raise RuntimeError(f"Failed to search documents: {str(e)}")
-
 
     def delete_collection(self, collection_name: str) -> None:
         try:
@@ -53,35 +90,3 @@ class ChromaConnector:
             print(f"Collection '{collection_name}' has been deleted successfully.")
         except Exception as e:
             raise RuntimeError(f"Failed to delete collection '{collection_name}': {str(e)}")
-
-
-if __name__ == "__main__":
-    # Test the ChromaConnector
-    persist_path = "./chroma_db"
-    connector = ChromaConnector(persist_path)
-    collection_name = "test_collection"
-
-    action = input("Do you want to load documents and query (L) or just query (Q)? ").strip().upper()
-
-    if action == 'L':
-        # Test loading documents
-        test_documents = [
-            {"doc_name": "test1.txt", "content": "This is a test document about artificial intelligence."},
-            {"doc_name": "test2.txt", "content": "Machine learning is a subset of AI focusing on data and algorithms."},
-            {"doc_name": "test3.txt", "content": "Natural language processing is used in many AI applications."}
-        ]
-        
-        print("Loading documents...")
-        connector.add_documents(collection_name, test_documents)
-        print("Documents loaded successfully.")
-
-    # Test searching
-    query = input("Enter your search query: ")
-    print(f"\nSearching for: '{query}'")
-    results = connector.search(collection_name, query)
-    
-    print("\nSearch results:")
-    for i, (document, metadata, score) in enumerate(zip(results['documents'][0], results['metadatas'][0], results['distances'][0]), 1):
-        print(f"{i}. Document: {metadata['source']}")
-        print(f"   Content: {document}")
-        print(f"   Score: {score}\n")
