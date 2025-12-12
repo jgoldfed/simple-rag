@@ -74,7 +74,8 @@ def store_documents(documents: List[Dict], persist_path: str = None):
     # Use get_or_create_collection to safely handle first run
     collection = connector.client.get_or_create_collection(
         name="default_collection",
-        embedding_function=connector.embedding_function
+        embedding_function=connector.embedding_function,
+        metadata={"hnsw:space": "cosine"}
     )
     
     # 1. Load the Ledger
@@ -136,7 +137,7 @@ def store_documents(documents: List[Dict], persist_path: str = None):
         print("✅ No changes detected.")
         
     print(f"Summary: {files_updated} Updated, {files_skipped} Skipped.")
-    return connector
+    return connector, len(docs_to_add)
 
 def search_documents(connector, query: str, filter_filename: str = None):
     """
@@ -160,7 +161,8 @@ def get_document_by_filename(connector, filename: str):
         # Safely get collection
         collection = connector.client.get_or_create_collection(
             name="default_collection",
-            embedding_function=connector.embedding_function
+            embedding_function=connector.embedding_function,
+            metadata={"hnsw:space": "cosine"}
         )
         results = collection.get(
             where={"source": filename},
@@ -180,7 +182,12 @@ def process_search_results(results: dict, threshold: float = config.DISTANCE_THR
     valid_content = []
     
     if not results['documents'] or not results['documents'][0]:
+         print("[DEBUG] No documents returned from search")
          return "No relevant documents found."
+
+    # Debug: show what distances we're getting
+    print(f"[DEBUG] Search returned {len(results['distances'][0])} results with distances: {results['distances'][0]}")
+    print(f"[DEBUG] Threshold: {threshold}")
 
     # Iterate through content, distance, and metadata simultaneously
     for doc, dist, meta in zip(results['documents'][0], results['distances'][0], results['metadatas'][0]):

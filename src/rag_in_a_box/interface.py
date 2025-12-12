@@ -21,8 +21,8 @@ def load_and_store_documents(loader_type: str, path: str, persist_path: str):
     if not documents:
         return "No documents found. Check your path and loader type."
         
-    connector = store_documents(documents, persist_path)
-    return f"Successfully loaded and synced {len(documents)} chunks from {path}"
+    connector, chunk_count = store_documents(documents, persist_path)
+    return f"Successfully synced {chunk_count} chunks from {len(documents)} files in {path}"
 
 def process_query(query: str, history: List, loader_type: str, path: str, persist_path: str, model: str):
     """

@@ -46,11 +46,10 @@ CHUNK_OVERLAP = 200
 # How many chunks to retrieve per query
 N_RESULTS = 5
 
-# Maximum "Distance" allowed. 
+# Maximum "Distance" allowed (using cosine distance: 0 = identical, 2 = opposite).
 # Anything higher than this is considered "Garbage" and ignored.
-# - For MiniLM/MPNet: try ~1.2 to 1.5
-# - For Nomic: try ~0.6 to 0.8 (Requires calibration!)
-DISTANCE_THRESHOLD = 1.2
+# Recommended: 0.4-0.6 for strict, 0.6-0.8 for balanced, 0.8-1.0 for loose
+DISTANCE_THRESHOLD = 0.5
 
 
 # =============================================================================
@@ -71,4 +70,5 @@ Here are your rules:
 1. You must answer the user's question using only the information in the 'Context' section below.
 2. If the 'Context' is empty or does not contain the answer, you must say: 'I'm sorry, but I don't see that information in your current documents.'
 3. Do not use outside knowledge. If the document says the sky is green, you state the sky is green.
-4. Do not hallucinate or make up facts to fill gaps."""
+4. Do not hallucinate or make up facts to fill gaps.
+5. Be as detailed as possible in your answers."""

@@ -1,11 +1,30 @@
 import chromadb
 from chromadb.utils import embedding_functions
-from chromadb.utils.embedding_functions import OllamaEmbeddingFunction
+import httpx
 import uuid
 from typing import List, Dict
 
 # IMPORT CONFIG
 import config
+
+class OllamaEmbeddingFunctionWithTimeout:
+    """Custom Ollama embedding function with configurable timeout."""
+    
+    def __init__(self, url: str, model_name: str, timeout: float = 120.0):
+        self._url = url
+        self._model_name = model_name
+        self._session = httpx.Client(timeout=httpx.Timeout(timeout))
+    
+    def __call__(self, input: List[str]) -> List[List[float]]:
+        embeddings = []
+        for text in input:
+            response = self._session.post(
+                self._url,
+                json={"model": self._model_name, "prompt": text}
+            )
+            response.raise_for_status()
+            embeddings.append(response.json()["embedding"])
+        return embeddings
 
 class ChromaConnector:
     def __init__(self, persist_path: str = config.DEFAULT_PERSIST_PATH):
@@ -14,9 +33,10 @@ class ChromaConnector:
         # LOGIC TO SWITCH MODELS BASED ON CONFIG
         if config.USE_OLLAMA_EMBEDDINGS:
             print(f"Initializing Ollama Embeddings: {config.OLLAMA_EMBED_MODEL}")
-            self.embedding_function = OllamaEmbeddingFunction(
+            self.embedding_function = OllamaEmbeddingFunctionWithTimeout(
                 url=config.OLLAMA_BASE_URL,
-                model_name=config.OLLAMA_EMBED_MODEL
+                model_name=config.OLLAMA_EMBED_MODEL,
+                timeout=120.0  # 2 minute timeout per embedding request
             )
         else:
             print(f"Initializing Local Embeddings: {config.LOCAL_EMBED_MODEL}")
@@ -24,7 +44,7 @@ class ChromaConnector:
                 model_name=config.LOCAL_EMBED_MODEL
             )
 
-    def add_documents(self, collection_name: str, documents: List[Dict], batch_size: int = 100) -> None:
+    def add_documents(self, collection_name: str, documents: List[Dict], batch_size: int = 50) -> None:
         """
         Adds chunked documents to Chroma in batches to avoid timeout.
         Expects 'documents' to contain: doc_name, part_id, content, mtime
@@ -32,7 +52,8 @@ class ChromaConnector:
         try:
             collection = self.client.get_or_create_collection(
                 name=collection_name,
-                embedding_function=self.embedding_function
+                embedding_function=self.embedding_function,
+                metadata={"hnsw:space": "cosine"}  # Use cosine distance for Nomic embeddings
             )
 
             ids = []
@@ -73,7 +94,8 @@ class ChromaConnector:
         try:
             collection = self.client.get_or_create_collection(
                 name=collection_name, 
-                embedding_function=self.embedding_function
+                embedding_function=self.embedding_function,
+                metadata={"hnsw:space": "cosine"}  # Use cosine distance for Nomic embeddings
             )
             results = collection.query(
                 query_texts=[query],
